@@ -647,6 +647,26 @@ h1[tabindex]:focus { outline: none }
   column-gap: clamp(20px,4vw,76px);
 }
 .rp-overview { max-width: 52ch }
+.rp-actions { grid-area: actions; min-width: 0; width: fit-content; max-width: 100% }
+@media (max-width: 740px) { .rp-actions { width: 100% } }
+@container leaf (min-width: 991px) {
+  [data-panel=idfrp]:where(:has(.rp-compat:not([hidden]))) { grid-template-areas: "overview guide" "actions guide" }
+}
+.rp-compat {
+  contain: inline-size; margin-bottom: 10px; padding: 10px 13px;
+  background: #19191c; border: 1px solid #3e3e40; border-radius: 7px;
+  font: 400 .84rem/1.4 Inter,sans-serif; color: #dedee2;
+}
+.rp-compat .status { padding: 0; border: 0; gap: 9px; font-size: .9rem }
+.rp-compat .status::before {
+  content: ""; flex: none; width: 9px; height: 9px; border-radius: 50%; background: currentColor;
+  box-shadow: 0 0 8px currentColor;
+}
+.rp-compat .rp-detail { margin-top: 7px; padding-top: 7px; border-top: 1px solid #ffffff26 }
+@media (max-height: 740px), (max-width: 600px) {
+  .rp-compat { padding: 7px 10px; font-size: .78rem; margin-bottom: 7px }
+  .rp-compat .status { font-size: .82rem }
+}
 .installation-guide {
   justify-self: end; width: 100%; max-width: 60ch; padding: clamp(16px,1.6vw,26px);
   color: #dedee2;
@@ -1426,9 +1446,15 @@ html:has(#console-guide[open]) { overflow: hidden }
                     </div>
                   </div>
                 </section>
-                <div class="download-actions">
-                  <a class="pill plugin-download" data-file-download href="https://github.com/georges93110/idf-rp/releases/latest/download/idf-rp.dll" download="idf-rp.dll" target="plugin-file"><span data-t="downloadPlugin">Télécharger le plugin</span><svg viewBox="0 0 24 24" aria-hidden="true"><path class="download-arrow" d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v4h16v-4"/></svg></a>
-                  <a class="action-discord" href="https://discord.gg/5xDM99G67s" data-offsite-key="discord" data-label="faq_join_discord_link" aria-label="Rejoindre le Discord" target="_blank" rel="external noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#discord-mark"/></svg></a>
+                <div class="rp-actions">
+                  <div class="rp-compat" id="rp-compat" role="status" aria-atomic="true" hidden>
+                    <strong class="status"></strong>
+                    <div class="rp-detail" hidden></div>
+                  </div>
+                  <div class="download-actions">
+                    <a class="pill plugin-download" data-file-download href="https://github.com/georges93110/idf-rp/releases/latest/download/idf-rp.dll" download="idf-rp.dll" target="plugin-file"><span data-t="downloadPlugin">Télécharger le plugin</span><svg viewBox="0 0 24 24" aria-hidden="true"><path class="download-arrow" d="M12 3v12m-5-5 5 5 5-5"/><path d="M4 17v4h16v-4"/></svg></a>
+                    <a class="action-discord" href="https://discord.gg/5xDM99G67s" data-offsite-key="discord" data-label="faq_join_discord_link" aria-label="Rejoindre le Discord" target="_blank" rel="external noopener noreferrer"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#discord-mark"/></svg></a>
+                  </div>
                 </div>
               </section>
             </div>
@@ -3169,6 +3195,84 @@ window.CINEMA_LABELS = (() => {
   setOpen(false);
 })();
 
+</script>
+<script>
+(() => {
+  const box = document.getElementById('rp-compat');
+  const tab = document.getElementById('tab-rp');
+  const title = box.querySelector('strong');
+  const detail = box.querySelector('.rp-detail');
+  const key = 'idf-rp:compat:v1';
+  const minute = 60000;
+  let cache, pending = false, timer;
+  function show(ok) {
+    const fr = document.documentElement.lang.startsWith('fr');
+    title.dataset.state = ok ? 'online' : 'offline';
+    title.textContent = fr
+      ? (ok ? 'Compatible' : 'Non compatible') + ' avec la dernière version d’ETS 2'
+      : (ok ? 'Compatible' : 'Not compatible') + ' with the latest version of ETS 2';
+    detail.hidden = ok;
+    detail.textContent = ok ? '' : fr
+      ? 'Les développeurs préparent un correctif. Si le plugin est déjà installé dans votre jeu, la mise à jour se téléchargera automatiquement dès sa publication.'
+      : 'A fix is in progress. If you already have the plugin installed, the update will download automatically.';
+    box.hidden = false;
+  }
+  async function check() {
+    if (pending) return;
+    clearTimeout(timer);
+    if (document.hidden || tab.getAttribute('aria-selected') !== 'true') return;
+    try { cache = JSON.parse(localStorage.getItem(key)) || cache; } catch {}
+    if (cache?.until > Date.now()) {
+      if (typeof cache.ok === 'boolean') show(cache.ok);
+      else box.hidden = true;
+      timer = setTimeout(check, Math.min(3600000, cache.until - Date.now() + 100));
+      return;
+    }
+    box.hidden = true;
+    pending = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 12000);
+    let retry = Date.now() + minute;
+    async function get(url) {
+      const r = await fetch(url, { signal: controller.signal, credentials: 'omit', cache: 'no-cache' });
+      if (r.status === 403 || r.status === 429) {
+        const reset = r.headers.get('x-ratelimit-remaining') === '0'
+          ? Number(r.headers.get('x-ratelimit-reset')) * 1000 : 0;
+        retry = Math.max(retry, (reset || 0) + 1500, Date.now() + (Number(r.headers.get('retry-after')) || 0) * 1000);
+      }
+      if (!r.ok) throw Error('HTTP ' + r.status);
+      return r.json();
+    }
+    try {
+      const [steam, github] = await Promise.allSettled([
+        get('https://api.steamcmd.net/v1/info/227300'),
+        get('https://api.github.com/repos/georges93110/idf-rp/releases/latest')
+      ]);
+      const raw = steam.value?.data?.['227300']?.depots?.branches?.public?.timeupdated;
+      const published = github.value?.published_at;
+      const game = Number(raw);
+      const plugin = Math.floor(Date.parse(published) / 1000);
+      if (!/^\d+$/.test(raw) || !Number.isSafeInteger(game) || game <= 0 ||
+          typeof published !== 'string' || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/.test(published) ||
+          !Number.isFinite(plugin) || plugin <= 0) throw Error('Missing timestamp');
+      // À la seconde près, seule une publication strictement postérieure passe au vert.
+      cache = { ok: plugin > game, until: Date.now() + 10 * minute };
+    } catch {
+      cache = { until: retry };
+    } finally {
+      clearTimeout(timeout);
+      pending = false;
+    }
+    try { localStorage.setItem(key, JSON.stringify(cache)); } catch {}
+    check();
+  }
+  const observer = new MutationObserver(check);
+  observer.observe(tab, { attributes: true, attributeFilter: ['aria-selected'] });
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+  document.addEventListener('visibilitychange', check);
+  window.addEventListener('pageshow', check);
+  check();
+})();
 </script>
 </body>
 </html>
